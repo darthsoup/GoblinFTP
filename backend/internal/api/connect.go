@@ -111,7 +111,7 @@ func (h *Handler) Connect(c echo.Context) error {
 		h.metrics.ConnectAttempts.WithLabelValues(req.Protocol, "throttled").Inc()
 		return Fail(c, gftperrors.New(gftperrors.ErrLoginThrottled, "too many connection attempts, please try again later"))
 	}
-	defer settle(false)
+	defer settle(auth.AttemptIncomplete)
 
 	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
 	client, hostKey, dialErr := h.dial(DialRequest{
@@ -132,7 +132,7 @@ func (h *Handler) Connect(c echo.Context) error {
 	}
 	if dialErr != nil {
 		failure := classifyDial(dialErr)
-		settle(failure.credentialAttempt)
+		settle(failure.outcome)
 		h.metrics.ConnectAttempts.WithLabelValues(req.Protocol, failure.metricLabel).Inc()
 		return Fail(c, failure.err)
 	}
@@ -171,6 +171,7 @@ func (h *Handler) Connect(c echo.Context) error {
 	sess.Set("host", addr)
 	sess.Set("protocol", req.Protocol)
 
+	settle(auth.AttemptSucceeded)
 	h.metrics.ConnectAttempts.WithLabelValues(req.Protocol, "success").Inc()
 
 	if old, ok := lookupSession(c, h.store); ok && old.ID != sess.ID {
