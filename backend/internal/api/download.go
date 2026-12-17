@@ -152,9 +152,9 @@ func (d *deadlineWriter) Write(p []byte) (int, error) {
 // DownloadZip assembles multiple remote paths into a ZIP and sends it to the browser.
 // Built fully before any header, so a failure mid-archive is still reportable.
 func (h *Handler) DownloadZip(c echo.Context) error {
-	client, release, ok := lockedClient(c)
-	if !ok {
-		return Fail(c, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection"))
+	client, release, gerr := limitedClient(c, h.operations)
+	if gerr != nil {
+		return Fail(c, gerr)
 	}
 	release = sync.OnceFunc(release)
 	defer release()

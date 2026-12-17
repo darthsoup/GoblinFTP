@@ -153,9 +153,9 @@ func safeJoin(destination, name string) (string, error) {
 
 // ExtractArchive extracts an uploaded archive (zip/tar/tar.gz/tar.bz2) to a remote destination.
 func (h *Handler) ExtractArchive(c echo.Context) error {
-	client, release, ok := lockedClient(c)
-	if !ok {
-		return Fail(c, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection"))
+	client, release, gerr := limitedClient(c, h.operations)
+	if gerr != nil {
+		return Fail(c, gerr)
 	}
 	defer release()
 	destination := c.FormValue("destination")
@@ -354,9 +354,9 @@ func tarTypeName(flag byte) string {
 
 // CreateZip downloads the given remote paths and uploads a new zip to destination.
 func (h *Handler) CreateZip(c echo.Context) error {
-	client, release, ok := lockedClient(c)
-	if !ok {
-		return Fail(c, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection"))
+	client, release, gerr := limitedClient(c, h.operations)
+	if gerr != nil {
+		return Fail(c, gerr)
 	}
 	defer release()
 	var req struct {

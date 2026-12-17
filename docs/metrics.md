@@ -77,7 +77,7 @@ Use this counter to spot trends, rather than to count exact logins. Requests rej
 
 The connection made through an SSO link is counted. Rejected links, such as expired or reused links, have no separate result counter. Check logs for those failures.
 
-SSO connections do not use the manual-login throttle and do not produce a `throttled` result.
+SSO connections share the login limits with manual logins, but do not produce a `throttled` result.
 
 ### Label values
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/darthsoup/goblinftp/internal/auth"
 	gftperrors "github.com/darthsoup/goblinftp/internal/errors"
 	"github.com/darthsoup/goblinftp/internal/transfer"
 )
@@ -15,13 +16,10 @@ import (
 type dialFailure struct {
 	// metricLabel is the ConnectAttempts outcome label.
 	metricLabel string
-	// credentialAttempt is true only for a genuine credential rejection. The
-	// per-account lockout keys on it, so a certificate problem or a read-only
-	// known_hosts can no longer throttle a user out of their own account.
-	// The per-IP budget is charged for every failure regardless: this endpoint
-	// dials arbitrary hosts, so it stays rate limited against abuse.
-	credentialAttempt bool
-	err               *gftperrors.GFTPError
+	// outcome is AttemptRejected only for refused credentials, so a certificate
+	// or network problem cannot lock a user out of their own account.
+	outcome auth.Outcome
+	err     *gftperrors.GFTPError
 }
 
 // classifyDial maps a dial error onto its API failure.
@@ -29,8 +27,8 @@ func classifyDial(dialErr error) dialFailure {
 	switch {
 	case errors.Is(dialErr, transfer.ErrAuthFailed):
 		return dialFailure{
-			metricLabel:       "auth_failed",
-			credentialAttempt: true,
+			metricLabel: "auth_failed",
+			outcome:     auth.AttemptRejected,
 			err: gftperrors.New(gftperrors.ErrAuthFailed,
 				"the server rejected the username or password").WithCause(dialErr),
 		}

@@ -74,7 +74,11 @@ To create your own download-link secret, run `openssl rand -hex 32`. Restarting 
 | `GFTP_LOGIN_FORM_DISABLED` | `false` | Require SSO links to log in. Hides the login form and blocks manual login requests. |
 <!-- confgen:end -->
 
-Each failed login restarts the waiting period. A successful login clears the failure count. Restarting GoblinFTP clears all login blocks.
+Each failed login restarts the waiting period. A successful login clears the failure count for that server and username.
+
+Each client IP address also has its own limit: four times `GFTP_LOGIN_MAX_ATTEMPTS` connection attempts that did not end in a login, across all servers and usernames. Successful logins do not count toward it, and they do not clear it. SSO logins follow the same limits.
+
+Restarting GoblinFTP clears all login blocks.
 
 ### Uploads and chunking
 
@@ -176,3 +180,5 @@ These settings have their own guides:
 | `GFTP_CONNECTION_EXPOSE_PRESET` | `false` | Expose configured server addresses in the anonymous login form. |
 | `GFTP_METRICS_BIND_ADDRESS` | (none) | Metrics listener IP address. Defaults to loopback. |
 <!-- confgen:end -->
+
+Two limits are fixed for the whole instance: 16 directory listings and 4 long operations (copy, extract, compress, and building a ZIP download) run at the same time. Further requests wait up to 10 seconds for a free slot, then fail with `ERR_CAPACITY_EXCEEDED`.
