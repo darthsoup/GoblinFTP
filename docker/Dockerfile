@@ -21,7 +21,7 @@ RUN pnpm --filter goblinftp-frontend run generate
 RUN find frontend/.output/public -name '*.map' -delete
 
 # Runs on the build platform and cross-compiles for the target, so no emulation.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS backend-builder
 WORKDIR /build/backend
 ARG TARGETOS
 ARG TARGETARCH
@@ -33,7 +33,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-w -X main.version=${VERSION}" -o /app/gftp ./cmd/gftp
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS caddy-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS caddy-builder
 WORKDIR /build/caddy
 ARG TARGETOS
 ARG TARGETARCH
