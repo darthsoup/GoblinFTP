@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -76,10 +77,11 @@ func requestClient(c echo.Context, client transfer.Client) transfer.Client {
 }
 
 func (h *Handler) ListFiles(c echo.Context) error {
-	client, release, ok := lockedClient(c)
-	if !ok {
-		return Fail(c, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection"))
+	client, release, gerr := limitedClient(c, h.listings)
+	if gerr != nil {
+		return Fail(c, gerr)
 	}
+	release = sync.OnceFunc(release)
 	defer release()
 	path := c.QueryParam("path")
 	if path == "" {
@@ -96,6 +98,8 @@ func (h *Handler) ListFiles(c echo.Context) error {
 	for i, f := range files {
 		result[i] = toFileInfoJSON(f)
 	}
+	// Free the slot first: a browser reading slowly must not hold it.
+	release()
 	return OK(c, result)
 }
 
@@ -212,9 +216,9 @@ func (h *Handler) RenameFile(c echo.Context) error {
 }
 
 func (h *Handler) CopyFile(c echo.Context) error {
-	client, release, ok := lockedClient(c)
-	if !ok {
-		return Fail(c, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection"))
+	client, release, gerr := limitedClient(c, h.operations)
+	if gerr != nil {
+		return Fail(c, gerr)
 	}
 	defer release()
 	var req struct {

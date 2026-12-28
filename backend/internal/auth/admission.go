@@ -5,8 +5,21 @@ import (
 	"time"
 )
 
-// Reserve charges the IP before dialing and keeps account attempts in flight.
-func (t *Throttle) Reserve(account, ip string, max int, cooldown time.Duration) (func(bool), bool) {
+// Outcome is how a reserved login attempt ended.
+type Outcome int
+
+const (
+	// AttemptIncomplete never tested the credentials, so it charges only the IP.
+	AttemptIncomplete Outcome = iota
+	// AttemptRejected means the server refused the credentials.
+	AttemptRejected
+	// AttemptSucceeded clears the account's failures but never the IP's: a valid
+	// login of one's own must not buy more guesses against other accounts.
+	AttemptSucceeded
+)
+
+// Reserve counts an attempt as in flight for both keys until it is settled.
+func (t *Throttle) Reserve(account, ip string, max int, cooldown time.Duration) (func(Outcome), bool) {
 	t.mu.Lock()
 	now := time.Now()
 	for _, key := range []string{account, ip} {
@@ -15,8 +28,10 @@ func (t *Throttle) Reserve(account, ip string, max int, cooldown time.Duration) 
 		}
 	}
 	a, i := t.entries[account], t.entries[ip]
-	if a != nil && now.After(a.expiresAt) {
-		a.attempts = 0
+	for _, e := range []*throttleEntry{a, i} {
+		if e != nil && now.After(e.expiresAt) {
+			e.attempts = 0
+		}
 	}
 	missing := 0
 	if a == nil {
@@ -25,7 +40,7 @@ func (t *Throttle) Reserve(account, ip string, max int, cooldown time.Duration) 
 	if i == nil {
 		missing++
 	}
-	if max < 1 || len(t.entries)+missing > maxThrottleEntries || (a != nil && a.attempts+a.inFlight >= max) || (i != nil && i.attempts >= max*4) {
+	if max < 1 || len(t.entries)+missing > maxThrottleEntries || (a != nil && a.attempts+a.inFlight >= max) || (i != nil && i.attempts+i.inFlight >= max*4) {
 		t.mu.Unlock()
 		return nil, false
 	}
@@ -38,22 +53,27 @@ func (t *Throttle) Reserve(account, ip string, max int, cooldown time.Duration) 
 		t.entries[ip] = i
 	}
 	a.inFlight++
-	if a.expiresAt.IsZero() || now.After(a.expiresAt) {
-		a.expiresAt = now.Add(cooldown)
-	}
-	i.attempts++
-	i.expiresAt = now.Add(cooldown)
+	i.inFlight++
 	t.mu.Unlock()
 	var once sync.Once
-	return func(failed bool) {
+	return func(outcome Outcome) {
 		once.Do(func() {
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			a.inFlight--
-			if failed {
+			i.inFlight--
+			expiresAt := time.Now().Add(cooldown)
+			switch outcome {
+			case AttemptSucceeded:
+				a.attempts = 0
+				return
+			case AttemptRejected:
 				a.attempts++
-				a.expiresAt = time.Now().Add(cooldown)
+				a.expiresAt = expiresAt
+			case AttemptIncomplete:
 			}
+			i.attempts++
+			i.expiresAt = expiresAt
 		})
 	}, true
 }

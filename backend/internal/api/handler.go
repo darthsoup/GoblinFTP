@@ -97,7 +97,8 @@ type Handler struct {
 	metrics        *metrics.Metrics
 	version        string
 	resources      *resourceBudget
-	expensive      chan struct{}
+	listings       slotPool
+	operations     slotPool
 	// frontendLog rate-limits /api/log/frontend per client IP, deliberately
 	// separate from the login throttle so report spam cannot lock out logins.
 	frontendLog *auth.Throttle
@@ -139,7 +140,8 @@ func newHandler(cfg *config.Config, store *auth.Store, thr *auth.Throttle, opts 
 		metrics:     metrics.New(),
 		version:     "dev",
 		resources:   newResourceBudget(cfg.DataDir, cfg.StagingMaxBytes, cfg.StagingMaxSessionBytes),
-		expensive:   make(chan struct{}, 4),
+		listings:    make(slotPool, maxConcurrentListings),
+		operations:  make(slotPool, maxConcurrentOperations),
 		frontendLog: auth.NewThrottle(),
 		themeHosts:  newThemeHostIndex(cfg.DataDir),
 	}

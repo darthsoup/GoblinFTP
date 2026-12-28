@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +18,7 @@ func TestReservationsBoundConcurrentAccountAttempts(t *testing.T) {
 	var accepted atomic.Int32
 	var wg sync.WaitGroup
 	var releasesMu sync.Mutex
-	var releases []func(bool)
+	var releases []func(auth.Outcome)
 	for range 40 {
 		wg.Go(func() {
 			settle, ok := throttle.Reserve("account", "ip", 5, time.Minute)
@@ -32,34 +33,54 @@ func TestReservationsBoundConcurrentAccountAttempts(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 5, accepted.Load())
 	for _, settle := range releases {
-		settle(true)
-		settle(false)
+		settle(auth.AttemptRejected)
+		settle(auth.AttemptIncomplete)
 	}
 	_, ok := throttle.Reserve("account", "ip", 5, time.Minute)
 	require.False(t, ok)
 }
 
-func TestSuccessDoesNotEraseFailuresOrRefundIP(t *testing.T) {
+func TestSuccessClearsAccountFailures(t *testing.T) {
 	throttle := auth.NewThrottle()
 	defer throttle.Close()
-	failed, ok := throttle.Reserve("account", "ip", 2, time.Minute)
-	require.True(t, ok)
-	success, ok := throttle.Reserve("account", "ip", 2, time.Minute)
-	require.True(t, ok)
-	failed(true)
-	success(false)
-	last, ok := throttle.Reserve("account", "ip", 2, time.Minute)
-	require.True(t, ok)
-	last(true)
-	_, ok = throttle.Reserve("account", "ip", 2, time.Minute)
-	require.False(t, ok)
-	for range 5 {
-		settle, ok := throttle.Reserve("other", "ip", 2, time.Minute)
+	for _, outcome := range []auth.Outcome{auth.AttemptRejected, auth.AttemptSucceeded, auth.AttemptRejected} {
+		settle, ok := throttle.Reserve("account", "ip", 2, time.Minute)
 		require.True(t, ok)
-		settle(false)
+		settle(outcome)
 	}
-	_, ok = throttle.Reserve("third", "ip", 2, time.Minute)
+	_, ok := throttle.Reserve("account", "ip", 2, time.Minute)
+	require.True(t, ok)
+}
+
+func TestSuccessNeitherChargesNorClearsTheIP(t *testing.T) {
+	throttle := auth.NewThrottle()
+	defer throttle.Close()
+	attempt := func(account string, outcome auth.Outcome) {
+		settle, ok := throttle.Reserve(account, "ip", 2, time.Minute)
+		require.True(t, ok)
+		settle(outcome)
+	}
+	// The IP budget is four times the account's, so 8 here.
+	for i := range 8 {
+		attempt("own", auth.AttemptSucceeded)
+		attempt(fmt.Sprintf("target%d", i), auth.AttemptRejected)
+	}
+	_, ok := throttle.Reserve("own", "ip", 2, time.Minute)
 	require.False(t, ok)
+}
+
+func TestIncompleteAttemptsChargeOnlyTheIP(t *testing.T) {
+	throttle := auth.NewThrottle()
+	defer throttle.Close()
+	for range 8 {
+		settle, ok := throttle.Reserve("account", "ip", 2, time.Minute)
+		require.True(t, ok)
+		settle(auth.AttemptIncomplete)
+	}
+	_, ok := throttle.Reserve("account", "ip", 2, time.Minute)
+	require.False(t, ok)
+	_, ok = throttle.Reserve("account", "other-ip", 2, time.Minute)
+	require.True(t, ok)
 }
 
 func TestSessionCapacityCountsReservations(t *testing.T) {

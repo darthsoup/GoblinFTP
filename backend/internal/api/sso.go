@@ -94,7 +94,7 @@ func (h *Handler) SSOLogin(c echo.Context) error {
 	if !allowed {
 		return h.ssoReject(c, "capacity", nil)
 	}
-	defer settle(false)
+	defer settle(auth.AttemptIncomplete)
 
 	csrf, err := auth.GenerateCSRFToken()
 	if err != nil {
@@ -116,6 +116,7 @@ func (h *Handler) SSOLogin(c echo.Context) error {
 		h.store.Delete(old.ID)
 	}
 	writeSessionCookie(c, pendingCookie(c, h.cfg, sess.ID, 0))
+	settle(auth.AttemptSucceeded)
 	return c.Redirect(http.StatusFound, "/login?sso_pending=1")
 }
 
@@ -237,7 +238,7 @@ func (h *Handler) SSOConnect(c echo.Context) error {
 	if !allowed {
 		return Fail(c, gftperrors.New(gftperrors.ErrLoginThrottled, "too many connection attempts"))
 	}
-	defer settle(false)
+	defer settle(auth.AttemptIncomplete)
 	free, allowed := h.store.Reserve(c.RealIP(), h.cfg.MaxSessions, h.cfg.MaxSessionsPerIP, h.cfg.MaxConnecting, h.cfg.MaxConnectingPerIP, pendingSession.ID)
 	if !allowed {
 		return Fail(c, gftperrors.New(gftperrors.ErrCapacity, "connection capacity reached"))
@@ -251,7 +252,7 @@ func (h *Handler) SSOConnect(c echo.Context) error {
 	}
 	if err != nil {
 		failure := classifyDial(err)
-		settle(failure.credentialAttempt)
+		settle(failure.outcome)
 		return Fail(c, failure.err)
 	}
 	success := false
@@ -312,6 +313,7 @@ func (h *Handler) SSOConnect(c echo.Context) error {
 	writeSessionCookie(c, pendingCookie(c, h.cfg, "", -1))
 	setSessionCookie(c, h.cfg, sess.ID, 0)
 	success = true
+	settle(auth.AttemptSucceeded)
 	h.metrics.ConnectAttempts.WithLabelValues(payload.Type, "success").Inc()
 	return OK(c, ConnectData{ConnectionID: sess.ConnectionID, Host: addr, Language: payload.Language, InitialDirectory: initialDir, CSRFToken: csrf, Capabilities: Capabilities{DisableChmod: !client.SupportsChmod()}})
 }

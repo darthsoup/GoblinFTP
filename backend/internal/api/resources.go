@@ -6,7 +6,6 @@ import (
 	"io"
 	"maps"
 	"mime"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,18 +198,45 @@ func (t *quotaTemp) dispose() {
 	}
 }
 
+// Instance-wide caps. Listings have their own pool so that long operations
+// cannot stop everyone else from browsing.
+const (
+	maxConcurrentListings   = 16
+	maxConcurrentOperations = 4
+	slotWait                = 10 * time.Second
+)
+
+type slotPool chan struct{}
+
+func (p slotPool) acquire(ctx context.Context) bool {
+	timeout := time.NewTimer(slotWait)
+	defer timeout.Stop()
+	select {
+	case p <- struct{}{}:
+		return true
+	case <-timeout.C:
+	case <-ctx.Done():
+	}
+	return false
+}
+
+// limitedClient is lockedClient plus a slot from pool. The session lock comes
+// first, so requests queued in one session never occupy slots others need.
+func limitedClient(c echo.Context, pool slotPool) (transfer.Client, func(), *gftperrors.GFTPError) {
+	client, unlock, ok := lockedClient(c)
+	if !ok {
+		return nil, nil, gftperrors.New(gftperrors.ErrSessionNotFound, "no active connection")
+	}
+	if !pool.acquire(c.Request().Context()) {
+		unlock()
+		return nil, nil, gftperrors.New(gftperrors.ErrCapacity, "operation capacity reached")
+	}
+	return client, func() { <-pool; unlock() }, nil
+}
+
 func (h *Handler) resourceMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		p := c.Request().URL.Path
-		expensive := p == "/api/files" && c.Request().Method == http.MethodGet || (p == "/api/files/extract" || p == "/api/files/compress" || p == "/api/files/copy") || p == "/api/files/download-zip"
-		if expensive {
-			select {
-			case h.expensive <- struct{}{}:
-				defer func() { <-h.expensive }()
-			default:
-				return Fail(c, gftperrors.New(gftperrors.ErrCapacity, "operation capacity reached"))
-			}
-		}
 		mediaType, _, _ := mime.ParseMediaType(c.Request().Header.Get("Content-Type"))
 		if mediaType == "multipart/form-data" {
 			sess, ok := lookupSession(c, h.store)
